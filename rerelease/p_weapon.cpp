@@ -88,7 +88,7 @@ void P_AddWeaponKick(edict_t *ent, const vec3_t &origin, const vec3_t &angles)
 	ent->client->kick.time = level.time + ent->client->kick.total;
 }
 
-void P_ProjectSource(edict_t *ent, const vec3_t &angles, vec3_t distance, vec3_t &result_start, vec3_t &result_dir)
+void P_ProjectSource(edict_t *ent, const vec3_t &angles, vec3_t distance, vec3_t &result_start, vec3_t &result_dir, bool adjust_for_pierce)
 {
 	if (ent->client->pers.hand == LEFT_HANDED)
 		distance[1] *= -1;
@@ -111,27 +111,29 @@ void P_ProjectSource(edict_t *ent, const vec3_t &angles, vec3_t distance, vec3_t
 
 	trace_t tr = gi.traceline(eye_position, end, ent, mask);
 
-	// if the point was a monster & close to us, use raw forward
+	// if the point was damageable, use raw forward
 	// so railgun pierces properly
-	if (tr.startsolid || ((tr.contents & (CONTENTS_MONSTER | CONTENTS_PLAYER)) && (tr.fraction * 8192.f) < 128.f))
-		result_dir = forward;
-	else
+	if ((tr.startsolid || adjust_for_pierce) && tr.ent->takedamage)
 	{
-		end = tr.endpos;
-		result_dir = (end - result_start).normalized();
+		result_dir = forward;
+		return;
+	}
+
+	end = tr.endpos;
+	result_dir = (end - result_start).normalized();
 
 #if 0
-		// correction for blocked shots
-		trace_t eye_tr = gi.traceline(result_start, result_start + (result_dir * tr.fraction * 8192.f), ent, mask);
+	// correction for blocked shots.
+	// disabled because it looks weird.
+	trace_t eye_tr = gi.traceline(result_start, result_start + (result_dir * tr.fraction * 8192.f), ent, mask);
 
-		if ((eye_tr.endpos - tr.endpos).length() > 32.f)
-		{
-			result_start = eye_position;
-			result_dir = (end - result_start).normalized();
-			return;
-		}
-#endif
+	if ((eye_tr.endpos - tr.endpos).length() > 32.f)
+	{
+		result_start = eye_position;
+		result_dir = (end - result_start).normalized();
+		return;
 	}
+#endif
 }
 
 /*
@@ -266,7 +268,15 @@ bool Pickup_Weapon(edict_t *ent, edict_t *other)
 			if (G_CheckInfiniteAmmo(ammo))
 				Add_Ammo(other, ammo, 1000);
 			else
-				Add_Ammo(other, ammo, ammo->quantity);
+			{
+				// in PSX, we get double ammo with pickups
+				int given_quantity = ammo->quantity;
+
+				if (level.is_psx && deathmatch->integer)
+					given_quantity *= 2;
+
+				Add_Ammo(other, ammo, given_quantity);
+			}
 		}
 
 		if (!(ent->spawnflags & SPAWNFLAG_ITEM_DROPPED_PLAYER))
@@ -1420,7 +1430,7 @@ void Weapon_HyperBlaster_Fire(edict_t *ent)
 				damage = 15;
 			else
 				damage = 20;
-			Blaster_Fire(ent, offset, damage, true, (ent->client->ps.gunframe % 4) ? EF_NONE : EF_HYPERBLASTER);
+			Blaster_Fire(ent, offset, damage, true, ((ent->client->ps.gunframe - 6) % 4) == 0 ? EF_HYPERBLASTER : EF_NONE);
 			Weapon_PowerupSound(ent);
 
 			G_RemoveAmmo(ent);
@@ -1509,7 +1519,7 @@ void Machinegun_Fire(edict_t *ent)
 	// get start / end positions
 	vec3_t start, dir;
 	// Paril: kill sideways angle on hitscan
-	P_ProjectSource(ent, ent->client->v_angle, { 0, 0, -8 }, start, dir);
+	P_ProjectSource(ent, ent->client->v_angle, { 0, 0, -8 }, start, dir, true);
 	G_LagCompensate(ent, start, dir);
 	fire_bullet(ent, start, dir, damage, kick, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, MOD_MACHINEGUN);
 	G_UnLagCompensate();
@@ -1638,7 +1648,7 @@ void Chaingun_Fire(edict_t *ent)
 	P_AddWeaponKick(ent, kick_origin, kick_angles);
 
 	vec3_t start, dir;
-	P_ProjectSource(ent, ent->client->v_angle, { 0, 0, -8 }, start, dir);
+	P_ProjectSource(ent, ent->client->v_angle, { 0, 0, -8 }, start, dir, true);
 
 	G_LagCompensate(ent, start, dir);
 	for (i = 0; i < shots; i++)
@@ -1647,7 +1657,7 @@ void Chaingun_Fire(edict_t *ent)
 		// Paril: kill sideways angle on hitscan
 		r = crandom() * 4;
 		u = crandom() * 4;
-		P_ProjectSource(ent, ent->client->v_angle, { 0, r, u + -8 }, start, dir);
+		P_ProjectSource(ent, ent->client->v_angle, { 0, r, u + -8 }, start, dir, true);
 
 		fire_bullet(ent, start, dir, damage, kick, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, MOD_CHAINGUN);
 	}
@@ -1688,7 +1698,7 @@ void weapon_shotgun_fire(edict_t *ent)
 
 	vec3_t start, dir;
 	// Paril: kill sideways angle on hitscan
-	P_ProjectSource(ent, ent->client->v_angle, { 0, 0, -8 }, start, dir);
+	P_ProjectSource(ent, ent->client->v_angle, { 0, 0, -8 }, start, dir, true);
 
 	P_AddWeaponKick(ent, ent->client->v_forward * -2, { -2.f, 0.f, 0.f });
 
@@ -1744,10 +1754,10 @@ void weapon_supershotgun_fire(edict_t *ent)
 	v[YAW] = ent->client->v_angle[YAW] - 5;
 	v[ROLL] = ent->client->v_angle[ROLL];
 	// Paril: kill sideways angle on hitscan
-	P_ProjectSource(ent, v, { 0, 0, -8 }, start, dir);
+	P_ProjectSource(ent, v, { 0, 0, -8 }, start, dir, true);
 	fire_shotgun(ent, start, dir, damage, kick, DEFAULT_SHOTGUN_HSPREAD, DEFAULT_SHOTGUN_VSPREAD, DEFAULT_SSHOTGUN_COUNT / 2, MOD_SSHOTGUN);
 	v[YAW] = ent->client->v_angle[YAW] + 5;
-	P_ProjectSource(ent, v, { 0, 0, -8 }, start, dir);
+	P_ProjectSource(ent, v, { 0, 0, -8 }, start, dir, true);
 	fire_shotgun(ent, start, dir, damage, kick, DEFAULT_SHOTGUN_HSPREAD, DEFAULT_SHOTGUN_VSPREAD, DEFAULT_SSHOTGUN_COUNT / 2, MOD_SSHOTGUN);
 	G_UnLagCompensate();
 
@@ -1803,7 +1813,7 @@ void weapon_railgun_fire(edict_t *ent)
 	}
 
 	vec3_t start, dir;
-	P_ProjectSource(ent, ent->client->v_angle, { 0, 7, -8 }, start, dir);
+	P_ProjectSource(ent, ent->client->v_angle, { 0, 7, -8 }, start, dir, true);
 	G_LagCompensate(ent, start, dir);
 	fire_rail(ent, start, dir, damage, kick);
 	G_UnLagCompensate();
