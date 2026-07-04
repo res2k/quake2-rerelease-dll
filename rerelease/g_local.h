@@ -3573,7 +3573,7 @@ struct fmt::formatter<edict_t>
 	}
 
     template<typename FormatContext>
-    auto format(const edict_t &p, FormatContext &ctx) const
+    auto format(const edict_t &p, FormatContext &ctx) const -> decltype(ctx.out())
     {
 		vec3_t pos = p.linked ? ((p.absmax + p.absmin) * 0.5f) : p.s.origin;
 		return fmt::format_to(ctx.out(), FMT_STRING("{} @ {}"), p.classname, pos);

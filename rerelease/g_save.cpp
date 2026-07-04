@@ -244,7 +244,7 @@ struct save_type_t
 	bool (*write)(const void *data, bool null_for_empty, Json::Value &output) = nullptr; // for custom writing
 };
 
-constexpr size_t SAVE_FORMAT_VERSION = 2;
+constexpr unsigned int SAVE_FORMAT_VERSION = 2;
 
 constexpr save_type_t save_version_type = {
 	ST_UINT32
@@ -297,7 +297,7 @@ struct save_struct_t
 #define FIELD(f) SAVE_FIELD(DECLARE_SAVE_STRUCT, f)
 
 template<typename T, typename T2 = void>
-struct save_type_deducer
+struct save_type_deducer_error
 {
 	static constexpr save_field_t get_save_type(const char *name, size_t offset)
 	{
@@ -305,6 +305,15 @@ struct save_type_deducer
 			!std::is_same_v<T2, void>,
 			"Can't automatically deduce type for save; implement save_type_deducer or use an explicit FIELD_ macro.");
 		return {};
+	}
+};
+
+template<typename T, typename T2 = void>
+struct save_type_deducer
+{
+	static constexpr save_field_t get_save_type(const char *name, size_t offset)
+	{
+		return save_type_deducer_error<T, T2>::get_save_type(name, offset);
 	}
 };
 
@@ -319,86 +328,52 @@ struct save_type_deducer<bool>
 };
 
 // integral
-template<>
-struct save_type_deducer<int8_t>
+template<typename T>
+struct save_type_deducer<T, typename std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool>>>
 {
 	static constexpr save_field_t get_save_type(const char *name, size_t offset)
 	{
-		return { name, offset, { ST_INT8 } };
-	}
-};
-template<>
-struct save_type_deducer<int16_t>
-{
-	static constexpr save_field_t get_save_type(const char *name, size_t offset)
-	{
-		return { name, offset, { ST_INT16 } };
-	}
-};
-template<>
-struct save_type_deducer<int32_t>
-{
-	static constexpr save_field_t get_save_type(const char *name, size_t offset)
-	{
-		return { name, offset, { ST_INT32 } };
-	}
-};
-template<>
-struct save_type_deducer<int64_t>
-{
-	static constexpr save_field_t get_save_type(const char *name, size_t offset)
-	{
-		return { name, offset, { ST_INT64 } };
-	}
-};
-template<>
-struct save_type_deducer<uint8_t>
-{
-	static constexpr save_field_t get_save_type(const char *name, size_t offset)
-	{
-		return { name, offset, { ST_UINT8 } };
-	}
-};
-template<>
-struct save_type_deducer<uint16_t>
-{
-	static constexpr save_field_t get_save_type(const char *name, size_t offset)
-	{
-		return { name, offset, { ST_UINT16 } };
-	}
-};
-template<>
-struct save_type_deducer<uint32_t>
-{
-	static constexpr save_field_t get_save_type(const char *name, size_t offset)
-	{
-		return { name, offset, { ST_UINT32 } };
-	}
-};
-template<>
-struct save_type_deducer<uint64_t>
-{
-	static constexpr save_field_t get_save_type(const char *name, size_t offset)
-	{
-		return { name, offset, { ST_UINT64 } };
+		if constexpr (std::is_signed_v<T>)
+		{
+			if constexpr (sizeof(T) == 1)
+				return { name, offset, { ST_INT8 } };
+			else if constexpr (sizeof(T) == 2)
+				return { name, offset, { ST_INT16 } };
+			else if constexpr (sizeof(T) == 4)
+				return { name, offset, { ST_INT32 } };
+			else if constexpr (sizeof(T) == 8)
+				return { name, offset, { ST_INT64 } };
+			else
+				return save_type_deducer_error<T>::get_save_type(name, offset);
+		}
+		else
+		{
+			if constexpr (sizeof(T) == 1)
+				return { name, offset, { ST_UINT8 } };
+			else if constexpr (sizeof(T) == 2)
+				return { name, offset, { ST_UINT16 } };
+			else if constexpr (sizeof(T) == 4)
+				return { name, offset, { ST_UINT32 } };
+			else if constexpr (sizeof(T) == 8)
+				return { name, offset, { ST_UINT64 } };
+			else
+				return save_type_deducer_error<T>::get_save_type(name, offset);
+		}
 	}
 };
 
 // floating point
-template<>
-struct save_type_deducer<float>
+template<typename T>
+struct save_type_deducer<T, typename std::enable_if_t<std::is_floating_point_v<T>>>
 {
 	static constexpr save_field_t get_save_type(const char *name, size_t offset)
 	{
-		return { name, offset, { ST_FLOAT } };
-	}
-};
-template<>
-struct save_type_deducer<double>
-{
-	static constexpr save_field_t get_save_type(const char *name, size_t offset)
-	{
-		return { name, offset, { ST_DOUBLE } };
+		if constexpr (sizeof(T) == 4)
+			return { name, offset, { ST_FLOAT } };
+		else if constexpr (sizeof(T) == 8)
+			return { name, offset, { ST_DOUBLE } };
+		else
+			return save_type_deducer_error<T>::get_save_type(name, offset);
 	}
 };
 
@@ -1592,8 +1567,7 @@ void read_save_type_json(const Json::Value &json, void *data, const save_type_t 
 			{
 				size_t len = strlen(json.asCString());
 				char	 *str = *((char **) data) = (char *) gi.TagMalloc(type->count ? type->count : (len + 1), type->tag);
-				strcpy(str, json.asCString());
-				str[len] = 0;
+				Q_strlcpy(str, json.asCString(), len + 1);
 			}
 		}
 		else if (json.isArray())
@@ -1629,7 +1603,7 @@ void read_save_type_json(const Json::Value &json, void *data, const save_type_t 
 			if (type->count && strlen(json.asCString()) >= type->count)
 				json_print_error(field, "fixed length string overrun", false);
 			else
-				strcpy((char *) data, json.asCString());
+				Q_strlcpy((char *) data, json.asCString(), type->count);
 		}
 		else if (json.isArray())
 		{

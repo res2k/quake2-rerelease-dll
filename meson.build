@@ -196,6 +196,7 @@ if cpp.get_argument_syntax() == 'gcc'
     '-Wno-narrowing',
     '-Wno-sign-compare',
     '-Wpointer-arith',
+    '-Wno-array-bounds', # produces false positive on GCC 13
   ]
 
   args += cpp.get_supported_arguments(test_args)
@@ -222,7 +223,7 @@ endif
 add_project_arguments(args, language: 'cpp')
 add_project_link_arguments(link_args, language: 'cpp')
 
-fallback_opt = ['default_library=static', ]
+fallback_opt = ['default_library=static', 'b_vscrt=static_from_buildtype', 'buildtype=' + get_option('buildtype'), ]
 
 deps = [
   dependency('fmt', default_options: fallback_opt),
